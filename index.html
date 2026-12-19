@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pehla — a first programming language whose errors teach</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--panel2:#1c2230;--line:#2b3442;--ink:#e6edf3;--muted:#8b949e;--accent:#6ea8fe;--good:#7ee787;--bad:#ff7b72;--warn:#e3b341}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{max-width:1120px;margin:0 auto;padding:22px 20px 6px}
+  h1{margin:0;font-size:21px}
+  .sub{color:var(--muted);font-size:13.5px;margin-top:4px}
+  main{max-width:1120px;margin:0 auto;padding:10px 20px 60px}
+  .cols{display:grid;grid-template-columns:1.15fr .85fr;gap:14px;margin-top:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  textarea{width:100%;min-height:340px;background:#0b0f14;color:#e6edf3;border:1px solid var(--line);border-radius:10px;padding:12px;font:13.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
+  button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:8px 13px;cursor:pointer}
+  button.primary{background:var(--accent);color:#06131f;border-color:transparent;font-weight:600}
+  button.ghost{background:transparent}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .out{margin-top:10px;background:#0b0f14;border:1px solid var(--line);border-radius:10px;padding:11px;min-height:150px;font:13.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap}
+  .out .ok{color:var(--good)}
+  .out .err{color:var(--bad)}
+  .out .hint{color:var(--warn)}
+  .out .dim{color:var(--muted)}
+  h3{margin:0 0 8px;font-size:14px;color:var(--muted);font-weight:600;letter-spacing:.02em;text-transform:uppercase}
+  .ex{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+  .ex button{text-align:left;background:transparent;border:1px solid var(--line);padding:7px 10px;font-size:13.5px}
+  .ex button:hover{border-color:var(--accent)}
+  .ex small{display:block;color:var(--muted);font-size:12px}
+  .ref{font-size:13px;color:#c9d1d9}
+  .ref code{background:#0b0f14;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.5px}
+  .ref p{margin:6px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pehla</h1>
+  <div class="sub">A small first programming language. Every error it raises says what went wrong, where, and what to try instead.</div>
+</header>
+<main>
+  <div class="cols">
+    <section class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h3 style="margin:0">Program</h3>
+        <div class="row">
+          <button class="ghost" id="run">Run</button>
+          <button class="primary" id="run2">Run (Ctrl+Enter)</button>
+        </div>
+      </div>
+      <textarea id="code" spellcheck="false"></textarea>
+      <h3 style="margin:14px 0 6px">Output</h3>
+      <div class="out" id="out"></div>
+    </section>
+
+    <aside>
+      <section class="card">
+        <h3>Examples</h3>
+        <div class="ex" id="examples"></div>
+      </section>
+      <section class="card" style="margin-top:14px">
+        <h3>Language reference</h3>
+        <div class="ref">
+          <p><code>let x = 5</code> makes a name. <code>x = 6</code> changes it.</p>
+          <p><code>say x</code> prints. <code>say "text"</code> prints text.</p>
+          <p><code>if x &gt; 3 { ... } else { ... }</code> decides.</p>
+          <p><code>while x &lt; 10 { ... }</code> repeats while true.</p>
+          <p><code>fn add(a, b) { give a + b }</code> defines a function. <code>give</code> returns.</p>
+          <p>Operators: <code>+ - * / %</code>, comparisons <code>&lt; &lt;= &gt; &gt;= == !=</code>, and <code>and or not</code>.</p>
+          <p>Comments start with <code>#</code>. Blocks use <code>{ }</code>.</p>
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+
+  /* ---------------- Lexer ---------------- */
+  function lex(src){
+    var i = 0, line = 1, col = 1, toks = [];
+    function push(type, value, l, c){ toks.push({ type: type, value: value, line: l, col: c }); }
+    while(i < src.length){
+      var ch = src[i];
+      if(ch === "\n"){ i++; line++; col = 1; continue; }
+      if(ch === " " || ch === "\t" || ch === "\r"){ i++; col++; continue; }
+      if(ch === "#"){ while(i < src.length && src[i] !== "\n") i++; continue; }
+      var l = line, c = col;
+      if(/[0-9]/.test(ch)){
+        var num = "";
+        while(i < src.length && /[0-9.]/.test(src[i])){ num += src[i]; i++; col++; }
+        if((num.match(/\./g) || []).length > 1) throw pehlaErr("lex", "A number can only have one decimal point", l, c, "You wrote " + num + ". Try writing the number as one whole part and one fraction, like 3.5.");
+        push("num", parseFloat(num), l, c);
+        continue;
+      }
+      if(/[A-Za-z_]/.test(ch)){
+        var id = "";
+        while(i < src.length && /[A-Za-z0-9_]/.test(src[i])){ id += src[i]; i++; col++; }
+        push("id", id, l, c);
+        continue;
+      }
+      if(ch === '"'){
+        i++; col++;
+        var str = "", closed = false;
+        while(i < src.length){
+          if(src[i] === '"'){ closed = true; i++; col++; break; }
+          if(src[i] === "\n") break;
+          str += src[i]; i++; col++;
+        }
+        if(!closed) throw pehlaErr("lex", "This text has no closing quote", l, c, 'Every piece of text needs a quote at both ends, like "hello".');
+        push("str", str, l, c);
+        continue;
+      }
+      var two = src.substr(i, 2);
+      if(two === "==" || two === "!=" || two === "<=" || two === ">="){
+        push("op", two, l, c); i += 2; col += 2; continue;
+      }
+      if("+-*/%<>=!(){},;".indexOf(ch) >= 0){
+        push("op", ch, l, c); i++; col++; continue;
+      }
+      throw pehlaErr("lex", "I do not know the character '" + ch + "'", l, c, "Pehla understands letters, numbers, quotes, and the symbols + - * / % < > = ( ) { } , ;");
+    }
+    push("eof", null, line, col);
+    return toks;
+  }
+
+  /* ---------------- Parser ---------------- */
+  var KEYWORDS = ["let","say","if","else","while","fn","give","true","false","and","or","not"];
+
+  function parse(toks){
+    var p = 0;
+    function peek(){ return toks[p]; }
+    function next(){ return toks[p++]; }
+    function at(type, value){ var t = peek(); return t.type === type && (value === undefined || t.value === value); }
+    function expect(type, value, what){
+      var t = peek();
+      if(t.type === type && (value === undefined || t.value === value)) return next();
+      throw pehlaErr("parse", "I expected " + what + " but found " + describe(t), t.line, t.col, suggest(t, what));
+    }
+    function describe(t){
+      if(t.type === "eof") return "the end of the program";
+      if(t.type === "num") return "the number " + t.value;
+      if(t.type === "str") return "some text";
+      if(t.type === "id") return "the name " + t.value;
+      return "'" + t.value + "'";
+    }
+    function suggest(t, what){
+      if(t.type === "eof") return "The program stopped too early. Something is missing at the end, most often a closing } or a value after an operator.";
+      if(what === "}" ) return "Every { needs a matching }. Count the blocks you opened.";
+      if(what === ")") return "Every ( needs a matching ). Check the function call or the condition you just wrote.";
+      return "Look just before " + describe(t) + " on this line: something there is incomplete.";
+    }
+
+    function block(){
+      expect("op", "{", "'{' to open a block");
+      var stmts = [];
+      while(!at("op", "}") && !at("eof")) stmts.push(statement());
+      expect("op", "}", "'}' to close the block");
+      return { type: "block", body: stmts };
+    }
+
+    function statement(){
+      var t = peek();
+      if(t.type === "id" && t.value === "let"){
+        next();
+        var name = expect("id", undefined, "a name after let");
+        expect("op", "=", "'=' after the name");
+        var val = expression();
+        return { type: "let", name: name.value, value: val, line: t.line, col: t.col };
+      }
+      if(t.type === "id" && t.value === "say"){
+        next();
+        return { type: "say", value: expression(), line: t.line, col: t.col };
+      }
+      if(t.type === "id" && t.value === "if"){
+        next();
+        var cond = expression();
+        var thenB = block();
+        var elseB = null;
+        if(at("id", "else")){ next(); elseB = at("id","if") ? statement() : block(); }
+        return { type: "if", cond: cond, then: thenB, otherwise: elseB, line: t.line, col: t.col };
+      }
+      if(t.type === "id" && t.value === "while"){
+        next();
+        var c2 = expression();
+        return { type: "while", cond: c2, body: block(), line: t.line, col: t.col };
+      }
+      if(t.type === "id" && t.value === "fn"){
+        next();
+        var fname = expect("id", undefined, "a function name after fn");
+        expect("op", "(", "'(' after the function name");
+        var params = [];
+        if(!at("op", ")")){
+          params.push(expect("id", undefined, "a parameter name").value);
+          while(at("op", ",")){ next(); params.push(expect("id", undefined, "a parameter name").value); }
+        }
+        expect("op", ")", "')' to close the parameter list");
+        return { type: "fn", name: fname.value, params: params, body: block(), line: t.line, col: t.col };
+      }
+      if(t.type === "id" && t.value === "give"){
+        next();
+        if(at("op","}")) return { type: "give", value: null, line: t.line, col: t.col };
+        return { type: "give", value: expression(), line: t.line, col: t.col };
+      }
+      // assignment or expression statement
+      var expr = expression();
+      if(at("op", "=")){
+        var eq = next();
+        if(expr.type !== "name") throw pehlaErr("parse", "You can only assign to a name", eq.line, eq.col, "On the left of = put a name you already made with let, like total = 5.");
+        var v = expression();
+        return { type: "assign", name: expr.name, value: v, line: eq.line, col: eq.col };
+      }
+      return { type: "exprstmt", expr: expr, line: t.line, col: t.col };
+    }
+
+    function expression(){ return orExpr(); }
+    function orExpr(){
+      var left = andExpr();
+      while(at("id", "or")){ next(); left = { type: "logic", op: "or", left: left, right: andExpr() }; }
+      return left;
+    }
+    function andExpr(){
+      var left = notExpr();
+      while(at("id", "and")){ next(); left = { type: "logic", op: "and", left: left, right: notExpr() }; }
+      return left;
+    }
+    function notExpr(){
+      if(at("id", "not")){ var t = next(); return { type: "not", value: notExpr(), line: t.line, col: t.col }; }
+      return equality();
+    }
+    function equality(){
+      var left = comparison();
+      while(at("op", "==") || at("op", "!=")){
+        var op = next().value;
+        left = { type: "binary", op: op, left: left, right: comparison() };
+      }
+      return left;
+    }
+    function comparison(){
+      var left = term();
+      while(at("op","<") || at("op","<=") || at("op",">") || at("op",">=")){
+        var op = next().value;
+        left = { type: "binary", op: op, left: left, right: term() };
+      }
+      return left;
+    }
+    function term(){
+      var left = factor();
+      while(at("op","+") || at("op","-")){
+        var op = next().value;
+        left = { type: "binary", op: op, left: left, right: factor() };
+      }
+      return left;
+    }
+    function factor(){
+      var left = unary();
+      while(at("op","*") || at("op","/") || at("op","%")){
+        var op = next().value;
+        left = { type: "binary", op: op, left: left, right: unary() };
+      }
+      return left;
+    }
+    function unary(){
+      if(at("op","-")){ next(); return { type: "neg", value: unary() }; }
+      return call();
+    }
+    function call(){
+      var expr = primary();
+      while(at("op","(")){
+        var paren = next();
+        var args = [];
+        if(!at("op",")")){
+          args.push(expression());
+          while(at("op",",")){ next(); args.push(expression()); }
+        }
+        expect("op", ")", "')' to close the call");
+        if(expr.type !== "name") throw pehlaErr("parse", "Only a named function can be called", paren.line, paren.col, "Write the function's name before the parentheses, like add(2, 3).");
+        expr = { type: "call", name: expr.name, args: args, line: paren.line, col: paren.col };
+      }
+      return expr;
+    }
+    function primary(){
+      var t = peek();
+      if(t.type === "num"){ next(); return { type: "num", value: t.value, line: t.line, col: t.col }; }
+      if(t.type === "str"){ next(); return { type: "str", value: t.value, line: t.line, col: t.col }; }
+      if(t.type === "op" && t.value === "("){
+        next(); var e = expression(); expect("op", ")", "')' to close the bracket"); return e;
+      }
+      if(t.type === "id"){
+        if(t.value === "true" || t.value === "false"){ next(); return { type: "bool", value: t.value === "true", line: t.line, col: t.col }; }
+        if(KEYWORDS.indexOf(t.value) >= 0 && ["say","if","else","while","fn","give","let"].indexOf(t.value) >= 0){
+          throw pehlaErr("parse", "'" + t.value + "' cannot be used as a value here", t.line, t.col, "Keywords are instructions, not values. If you meant a name, pick a different word.");
+        }
+        next(); return { type: "name", name: t.value, line: t.line, col: t.col };
+      }
+      throw pehlaErr("parse", "I expected a value but found " + describe(t), t.line, t.col, "A value is a number, some text in quotes, true, false, or a name you already made.");
+    }
+
+    var program = [];
+    while(!at("eof")) program.push(statement());
+    return program;
+  }
+
+  /* ---------------- Interpreter ---------------- */
+  function pehlaErr(kind, msg, line, col, hint){
+    var e = new Error(msg);
+    e.pehla = { kind: kind, msg: msg, line: line, col: col, hint: hint };
+    return e;
+  }
+
+  function Interp(out){
+    var globals = {};
+    var steps = 0;
+    var LIMIT = 200000;
+    var callDepth = 0;
+
+    function lookup(name, line, col){
+      if(Object.prototype.hasOwnProperty.call(globals, name)) return globals[name];
+      throw pehlaErr("runtime", "There is no name '" + name + "'", line, col,
+        "Pehla does not know this name yet. Make it first with let, for example: let " + name + " = 0");
+    }
+    function truthy(v){ return !(v === false || v === null || v === undefined); }
+
+    function run(node){
+      if(++steps > LIMIT) throw pehlaErr("runtime", "This program ran too long and was stopped", node.line || 1, node.col || 1,
+        "A while loop probably never ends. Check that something inside the loop moves the condition towards false.");
+      switch(node.type){
+        case "block":
+          for(var i = 0; i < node.body.length; i++){
+            var r = run(node.body[i]);
+            if(r && r.__give) return r;
+          }
+          return null;
+        case "let":
+          globals[node.name] = evalExpr(node.value);
+          return null;
+        case "assign":
+          if(!Object.prototype.hasOwnProperty.call(globals, node.name))
+            throw pehlaErr("runtime", "You are assigning to '" + node.name + "', which was never made", node.line, node.col,
+              "Create it first with let " + node.name + " = ... before changing it.");
+          globals[node.name] = evalExpr(node.value);
+          return null;
+        case "say":
+          out.push({ cls: "ok", text: str(evalExpr(node.value)) });
+          return null;
+        case "exprstmt":
+          evalExpr(node.expr);
+          return null;
+        case "if":
+          if(truthy(evalExpr(node.cond))) return run(node.then);
+          if(node.otherwise) return run(node.otherwise);
+          return null;
+        case "while":
+          while(truthy(evalExpr(node.cond))){
+            if(++steps > LIMIT) throw pehlaErr("runtime", "This while loop ran too long and was stopped", node.line, node.col,
+              "Make sure the body changes something the condition looks at, so the loop can end.");
+            var rr = run(node.body);
+            if(rr && rr.__give) return rr;
+          }
+          return null;
+        case "fn":
+          globals[node.name] = { __fn: true, params: node.params, body: node.body, name: node.name };
+          return null;
+        case "give":
+          return { __give: true, value: node.value ? evalExpr(node.value) : null };
+        default:
+          evalExpr(node);
+          return null;
+      }
+    }
+
+    function evalExpr(node){
+      switch(node.type){
+        case "num": return node.value;
+        case "str": return node.value;
+        case "bool": return node.value;
+        case "name": return lookup(node.name, node.line, node.col);
+        case "neg": return -num(evalExpr(node.value), node);
+        case "not": return !truthy(evalExpr(node.value));
+        case "logic":
+          if(node.op === "and") return truthy(evalExpr(node.left)) ? evalExpr(node.right) : false;
+          return truthy(evalExpr(node.left)) ? true : evalExpr(node.right);
+        case "binary": return binop(node);
+        case "call": return callFn(node);
+        default: return null;
+      }
+    }
+
+    function num(v, node){
+      if(typeof v !== "number") throw pehlaErr("runtime", "This needs a number but got " + kindOf(v), node.line || 1, node.col || 1,
+        "Arithmetic only works on numbers. If you are adding text, that is not allowed in Pehla; use say to print it instead.");
+      return v;
+    }
+    function kindOf(v){
+      if(typeof v === "string") return "some text";
+      if(typeof v === "boolean") return v ? "true" : "false";
+      if(v && v.__fn) return "a function";
+      return "a value of another kind";
+    }
+    function str(v){
+      if(v && v.__fn) return "<function " + v.name + ">";
+      return String(v);
+    }
+    function binop(node){
+      var a = evalExpr(node.left), b = evalExpr(node.right);
+      switch(node.op){
+        case "+": case "-": case "*": case "/": case "%":
+          a = num(a, node.left); b = num(b, node.right);
+          if((node.op === "/" || node.op === "%") && b === 0)
+            throw pehlaErr("runtime", "You divided by zero", (node.right && node.right.line) || node.line || 1, (node.right && node.right.col) || node.col || 1,
+              "Division by zero has no answer. Check the value on the right of the " + node.op + " sign.");
+          if(node.op === "+") return a + b;
+          if(node.op === "-") return a - b;
+          if(node.op === "*") return a * b;
+          if(node.op === "/") return a / b;
+          return a % b;
+        case "<": return num(a,node.left) < num(b,node.right);
+        case "<=": return num(a,node.left) <= num(b,node.right);
+        case ">": return num(a,node.left) > num(b,node.right);
+        case ">=": return num(a,node.left) >= num(b,node.right);
+        case "==": return a === b;
+        case "!=": return a !== b;
+      }
+      return null;
+    }
+    function callFn(node){
+      var fn = lookup(node.name, node.line, node.col);
+      if(!fn || !fn.__fn) throw pehlaErr("runtime", "'" + node.name + "' is not a function", node.line, node.col,
+        "Only things made with fn can be called with parentheses.");
+      if(fn.params.length !== node.args.length) throw pehlaErr("runtime",
+        "The function " + node.name + " takes " + fn.params.length + " value" + (fn.params.length === 1 ? "" : "s") + " but got " + node.args.length,
+        node.line, node.col,
+        "Count the values between the parentheses and compare with the parameters in the fn line.");
+      var args = node.args.map(evalExpr);
+      var saved = {};
+      fn.params.forEach(function(p, i){ saved[p] = globals[p]; globals[p] = args[i]; });
+      callDepth++;
+      if(callDepth > 200) throw pehlaErr("runtime", "This function called itself too many times", node.line, node.col,
+        "Deep recursion usually means the stopping condition is never reached.");
+      var r = run(fn.body);
+      callDepth--;
+      fn.params.forEach(function(p){ globals[p] = saved[p]; });
+      return r && r.__give ? r.value : null;
+    }
+
+    return {
+      runAll: function(program){ program.forEach(function(s){ run(s); }); }
+    };
+  }
+
+  /* ---------------- UI ---------------- */
+  var EXAMPLES = [
+    { name: "Say hello", code: '# Pehla reads this line by line.\nsay "Namaste"\nsay 2 + 3' },
+    { name: "A loop with a counter", code: 'let n = 1\nwhile n <= 5 {\n  say n\n  n = n + 1\n}' },
+    { name: "A function", code: 'fn double(x) {\n  give x * 2\n}\n\nsay double(21)' },
+    { name: "An error that teaches", code: 'let total = 0\nsay totl + 1' },
+    { name: "Divisibility check", code: 'fn isEven(n) {\n  give n % 2 == 0\n}\n\nlet i = 1\nwhile i <= 6 {\n  if isEven(i) {\n    say i\n  }\n  i = i + 1\n}' }
+  ];
+
+  function renderExamples(){
+    var box = $("examples");
+    box.innerHTML = "";
+    EXAMPLES.forEach(function(ex){
+      var b = document.createElement("button");
+      b.innerHTML = ex.name + "<small>" + esc(ex.code.split("\n")[0].slice(0, 46)) + "</small>";
+      b.onclick = function(){ $("code").value = ex.code; run(); };
+      box.appendChild(b);
+    });
+  }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"})[c]; }); }
+
+  function print(line, cls){
+    var d = document.createElement("div");
+    if(cls) d.className = cls;
+    d.textContent = line;
+    $("out").appendChild(d);
+  }
+
+  function run(){
+    $("out").innerHTML = "";
+    var src = $("code").value;
+    var out = [];
+    try {
+      var program = parse(lex(src));
+      var interp = Interp(out);
+      interp.runAll(program);
+      if(!out.length) print("(the program ran and printed nothing)", "dim");
+      out.forEach(function(o){ print(o.text, o.cls); });
+    } catch(e) {
+      out.forEach(function(o){ print(o.text, o.cls); });
+      if(e.pehla){
+        print("", null);
+        print("Line " + e.pehla.line + ", column " + e.pehla.col + ": " + e.pehla.msg, "err");
+        if(e.pehla.hint) print("What to try: " + e.pehla.hint, "hint");
+        var lines = src.split("\n");
+        var bad = lines[e.pehla.line - 1];
+        if(bad !== undefined){
+          print("", null);
+          print("  " + (e.pehla.line + " | " + bad), "dim");
+          print("  " + " ".repeat(String(e.pehla.line).length) + " | " + " ".repeat(Math.max(0, e.pehla.col - 1)) + "^", "err");
+        }
+      } else {
+        print("Internal error: " + e.message, "err");
+      }
+    }
+  }
+
+  $("run").onclick = run;
+  $("run2").onclick = run;
+  $("code").addEventListener("keydown", function(e){
+    if((e.ctrlKey || e.metaKey) && e.key === "Enter"){ e.preventDefault(); run(); }
+  });
+
+  renderExamples();
+  $("code").value = EXAMPLES[1].code;
+  run();
+
+  var demo = new URLSearchParams(location.search).get("demo");
+  if(demo === "error"){ $("code").value = EXAMPLES[3].code; run(); }
+  if(demo === "fn"){ $("code").value = EXAMPLES[2].code; run(); }
+})();
+</script>
+</body>
+</html>
